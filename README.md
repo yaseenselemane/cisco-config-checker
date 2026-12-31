@@ -4,7 +4,7 @@
 
 A small Python script that reads Cisco router and switch configs, lists weak security settings, and prints the IOS commands to fix each one. It only reads text files and never connects to a device. No packages to install.
 
-**[Try it in your browser](https://yaseenselemane.github.io/cisco-config-checker/)**. The page runs the same Python script with [Pyodide](https://pyodide.org), so your config never leaves your computer.
+There is also a small web page. Run `python -m http.server` in this folder and open http://localhost:8000. It runs the same Python script with [Pyodide](https://pyodide.org) (needs internet to load), and your config never leaves your computer.
 
 ## Run it
 
