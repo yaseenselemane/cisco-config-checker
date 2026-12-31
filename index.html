@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cisco Config Checker</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --text:#1b2430; --muted:#586374; --line:#d5dbe3; --accent:#0b5cad; --on-accent:#fff; --high:#b3261e; --medium:#8a5300; --low:#3d5a80; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12161c; --card:#1b212a; --text:#e6eaf0; --muted:#a3aebd; --line:#343e4b; --accent:#7db8f5; --on-accent:#10161d; --high:#ff9b93; --medium:#f0bd6a; --low:#a9c4e6; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { margin:0 0 4px; font-size:1.8rem; } h2 { font-size:1.2rem; margin:32px 0 8px; }
+  p { margin:0 0 16px; } .muted { color:var(--muted); } a { color:var(--accent); }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  textarea { width:100%; height:300px; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:14px/1.5 Consolas, monospace; resize:vertical; }
+  .buttons { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  button { padding:10px 16px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:inherit; cursor:pointer; }
+  #check { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
+  button:disabled { opacity:.55; cursor:default; }
+  :focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+  ol { list-style:none; margin:0; padding:0; }
+  li { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:12px; }
+  li p { margin:4px 0 8px; overflow-wrap:anywhere; }
+  .HIGH { color:var(--high); } .MEDIUM { color:var(--medium); } .LOW { color:var(--low); }
+  pre { margin:0; padding:12px; background:var(--bg); border-radius:6px; overflow-x:auto; font:14px/1.5 Consolas, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cisco Config Checker</h1>
+  <p class="muted">Finds weak security settings in a switch or router config and gives the commands to fix them. The check runs in your browser, so your config is never uploaded. <a href="https://github.com/yaseenselemane/cisco-config-checker">Source code</a></p>
+  <label for="config">Paste the output of <code>show running-config</code></label>
+  <textarea id="config" spellcheck="false" autocomplete="off"></textarea>
+  <div class="buttons">
+    <button id="check" disabled>Check config</button>
+    <button data-sample="weak-switch">Load weak sample</button>
+    <button data-sample="hardened-switch">Load hardened sample</button>
+  </div>
+  <p id="status" role="status" class="muted">Loading Python, this takes a few seconds…</p>
+  <section id="results"></section>
+</main>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const make = (tag, text, className = "") => Object.assign(document.createElement(tag), { textContent: text, className });
+let run;
+
+async function getText(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
+  return response.text();
+}
+
+function show({ valid, vty, findings }) {
+  $("results").replaceChildren();
+  if (!valid) { $("status").textContent = "That does not look like a Cisco IOS config."; return; }
+  const count = level => findings.filter(f => f[0] === level).length;
+  $("status").textContent = `${findings.length} findings: ${count("HIGH")} high, ${count("MEDIUM")} medium, ${count("LOW")} low.`
+    + (vty ? "" : " There is no 'line vty' section, so remote login settings were not checked.");
+  if (!findings.length) return;
+  const list = document.createElement("ol");
+  for (const [level, problem, where, fix] of findings) {
+    const item = document.createElement("li");
+    item.append(make("strong", level, level), make("p", problem), make("p", `Where: ${where}`, "muted"), make("pre", fix.join("\n")));
+    list.append(item);
+  }
+  $("results").append(make("h2", "What to fix"), list);
+}
+
+$("check").onclick = () => show(JSON.parse(run($("config").value)));
+document.querySelectorAll("[data-sample]").forEach(button => button.onclick = async () => {
+  try {
+    $("config").value = await getText(`samples/${button.dataset.sample}.txt`);
+    if (run) $("check").click();
+  } catch { $("status").textContent = "Could not load the sample."; }
+});
+
+(async () => {
+  try {
+    const [python, source] = await Promise.all([loadPyodide(), getText("cisco_check.py")]);
+    python.FS.writeFile("cisco_check.py", source);
+    run = python.runPython(`
+import json
+from cisco_check import check, has, parse
+def run(text):
+    config = parse(text)
+    return json.dumps({"valid": has(config["global"], "hostname", "interface", "line "),
+                       "vty": any(n.startswith("line vty") for n in config["lines"]),
+                       "findings": check(config)})
+run`);
+    $("check").disabled = false;
+    $("status").textContent = "Ready.";
+  } catch (error) {
+    console.error(error);
+    $("status").textContent = "Python could not load. Check your connection and refresh the page.";
+  }
+})();
+</script>
+</body>
+</html>
